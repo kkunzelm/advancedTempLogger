@@ -61,11 +61,3 @@ script.
   Lid floor down; the countersinks then open towards the bed (45° overhang, prints without
   supports). The slim variant was printed in PLA (215 °C nozzle, 60 °C bed, 3 mm brim): both
   parts on one plate, about 13 g and 65 minutes. PETG works as well and stands more heat.
-
-## To check on the first print
-
-- Camera connector: 1.5 mm of air at that end. If it still touches, raise `GAP_CAM`.
-- Flush front: the board edge line (2 × 0.2 mm gaps) depends on the print being true to size;
-  if the cover wall or the lid lip touches the board, raise `FRONT_GAP`.
-- Pilot hole Ø2.2: if the screws are too hard to drive, open it to Ø2.3–2.4 (`PILOT`).
-- The activity LED is not visible from outside (closed case).

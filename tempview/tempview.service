@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=tempview: Zigbee room climate logger and web graphs (port 8086)
+After=network-online.target
+
+[Service]
+# @HERE@ is replaced by the folder of this file when install.sh installs the unit.
+ExecStart=/usr/bin/python3 -I "@HERE@/tempview.py" --port 8086
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

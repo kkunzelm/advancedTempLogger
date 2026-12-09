@@ -1,0 +1,265 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161a1f" media="(prefers-color-scheme: dark)">
+<title>Raumklima</title>
+<style>
+  :root { --bg:#fff; --fg:#1f2328; --muted:#6e7781; --grid:#e6e8eb; --card:#f6f8fa; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161a1f; --fg:#e6e8eb; --muted:#8c959f; --grid:#2b3139; --card:#1f252c; }
+  }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0 auto; max-width:1100px; padding:16px; padding-bottom:calc(16px + env(safe-area-inset-bottom));
+         font:15px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  h1 { font-size:20px; margin:0 0 12px; display:flex; justify-content:space-between; align-items:baseline; }
+  h1 small { font-size:12px; font-weight:400; color:var(--muted); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px; margin-bottom:14px; }
+  .tile { background:var(--card); border-radius:10px; padding:10px 12px; }
+  .tile .name { font-weight:600; display:flex; align-items:center; gap:6px; }
+  .tile .dot { width:10px; height:10px; border-radius:50%; display:inline-block; flex:none; }
+  .tile .big { font-size:28px; font-weight:600; line-height:1.2; }
+  .tile .small { color:var(--muted); font-size:13px; }
+  .tile .old { color:#c23b5a; }
+  .ranges { display:flex; flex-wrap:wrap; gap:6px; }
+  .ranges button { font:inherit; min-height:40px; padding:6px 12px; border:1px solid var(--grid);
+                   background:var(--card); color:var(--fg); border-radius:8px; cursor:pointer;
+                   touch-action:manipulation; }
+  .ranges button.on { border-color:var(--fg); font-weight:600; }
+  #note { color:var(--muted); font-size:13px; margin-top:6px; min-height:1em; }
+  .chart { margin-top:12px; }
+  .chart h2 { font-size:15px; margin:0 0 2px; font-weight:600; }
+  .chart .val { font-size:13px; color:var(--muted); min-height:1.4em; }
+  .chart .val b { font-weight:600; }
+  svg { width:100%; height:240px; display:block; touch-action:pan-y; -webkit-user-select:none; user-select:none; }
+  svg.low { height:140px; }
+  svg text { fill:var(--muted); font-size:11px; }
+  svg .grid { stroke:var(--grid); stroke-width:1; }
+  svg .line { fill:none; stroke-width:2; stroke-linejoin:round; }
+  svg .cursor { stroke:var(--muted); stroke-width:1; stroke-dasharray:3 3; }
+  .empty { color:var(--muted); padding:20px 0; }
+  .hint { color:var(--muted); font-size:12px; margin-top:14px; }
+  /* phones */
+  @media (max-width: 600px) {
+    body { padding:10px; padding-bottom:calc(10px + env(safe-area-inset-bottom)); }
+    h1 { font-size:18px; margin-bottom:8px; }
+    .tiles { grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
+    .tile { padding:8px 10px; }
+    .tile .big { font-size:24px; }
+    .tile .small { font-size:12px; }
+    .ranges { display:grid; grid-template-columns:repeat(3, 1fr); }
+    .ranges button { padding:6px 4px; }
+    svg { height:200px; }
+    svg.low { height:120px; }
+    .chart .val { min-height:2.8em; font-size:12.5px; }
+  }
+</style>
+</head>
+<body>
+<h1>Raumklima <small id="stamp"></small></h1>
+<div class="tiles" id="tiles"></div>
+<div class="ranges" id="ranges"></div>
+<div id="note"></div>
+<div class="chart"><h2>Temperatur (°C)</h2><div class="val" id="t-val"></div><svg id="t"></svg></div>
+<div class="chart"><h2>Luftfeuchte (%)</h2><div class="val" id="h-val"></div><svg id="h"></svg></div>
+<div class="chart"><h2>Luftdruck (hPa)</h2><div class="val" id="p-val"></div><svg id="p"></svg></div>
+<div class="chart"><h2>Funkqualität (0–255)</h2><div class="val" id="q-val"></div><svg id="q" class="low"></svg></div>
+<div class="chart"><h2>Batterie (%)</h2><div class="val" id="b-val"></div><svg id="b" class="low"></svg></div>
+<div class="chart"><h2>Versorgungsspannung ESP8266 (V)</h2><div class="val" id="v-val"></div><svg id="v" class="low"></svg></div>
+<div class="hint">Auf eine Grafik tippen (oder mit der Maus darüberfahren) zeigt die Werte zu diesem Zeitpunkt.</div>
+<script>
+const COLORS = ["#2f6fdf", "#d9622b", "#2c9a5a", "#9b4fd1", "#c23b5a"];
+const RANGES = [["6 h", 6], ["24 h", 24], ["3 Tage", 72], ["7 Tage", 168], ["30 Tage", 720], ["1 Jahr", 8760]];
+// id, metric, decimals, unit, fixed y range (or null = fit to the data)
+const CHARTS = [["t", "Temperature", 1, " °C", null], ["h", "Humidity", 0, " %", null],
+                ["p", "Pressure", 1, " hPa", null],
+                ["q", "LinkQuality", 0, "", [0, 255]], ["b", "BatteryPercentage", 0, " %", [0, 100]],
+                ["v", "Voltage", 2, " V", null]];
+// Data source; export.py swaps this line for the static JSON files on the web server.
+const DATA_URL = h => "/api/data?hours=" + h;
+let hours = Number(localStorage.getItem("hours") || 24);
+let data = null;            // last loaded JSON
+const geo = {};             // per chart: scales and lines, for the tap read-out
+const colorOf = {};
+function color(name) {
+  if (!(name in colorOf)) colorOf[name] = COLORS[Object.keys(colorOf).length % COLORS.length];
+  return colorOf[name];
+}
+function niceStep(span, n) {
+  const raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= raw) return m * p;
+  return 10 * p;
+}
+function fmtTime(t, spanH) {
+  const d = new Date(t * 1000);
+  const hm = d.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+  const dm = d.toLocaleDateString("de-DE", {day: "2-digit", month: "2-digit"});
+  return spanH <= 24 ? hm : spanH <= 168 ? dm + " " + hm : dm;
+}
+function fmtFull(t) {
+  const d = new Date(t * 1000);
+  return d.toLocaleDateString("de-DE", {weekday: "short", day: "2-digit", month: "2-digit"}) + " " +
+         d.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+}
+function ago(ts, now) {
+  const s = now - ts;
+  if (s < 90) return "gerade eben";
+  if (s < 5400) return "vor " + Math.round(s / 60) + " min";
+  if (s < 172800) return "vor " + Math.round(s / 3600) + " h";
+  return "vor " + Math.round(s / 86400) + " Tagen";
+}
+function draw(id, bySensor, now, spanH, gapS, fixed, dots, marks) {
+  const svg = document.getElementById(id);
+  const W = svg.clientWidth || 800, H = svg.clientHeight || 240, L = 34, R = 6, T = 8, B = 20;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const names = Object.keys(bySensor || {}).sort();
+  let lo = Infinity, hi = -Infinity;
+  for (const n of names) for (const [, v] of bySensor[n]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  geo[id] = null;
+  if (!names.length || !isFinite(lo)) {
+    svg.innerHTML = `<text x="${L}" y="${H / 2}">Noch keine Daten in diesem Zeitraum</text>`;
+    return;
+  }
+  let ys;
+  if (fixed) {
+    [lo, hi] = fixed;
+    ys = niceStep(hi - lo, H < 160 ? 3 : 5);
+  } else {
+    if (hi - lo < 1) { const m = (hi + lo) / 2; lo = m - 0.5; hi = m + 0.5; }
+    ys = niceStep(hi - lo, H < 160 ? 3 : 5);
+    lo = Math.floor(lo / ys) * ys; hi = Math.ceil(hi / ys) * ys;
+  }
+  const x0 = now - spanH * 3600, x1 = now;
+  const X = t => L + (t - x0) / (x1 - x0) * (W - L - R);
+  const Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  let s = "";
+  for (let v = Math.ceil(lo / ys) * ys; v <= hi + 1e-9; v += ys) {
+    s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/>`;
+    s += `<text x="${L - 5}" y="${Y(v) + 4}" text-anchor="end">${+v.toFixed(2)}</text>`;
+  }
+  const nx = Math.max(2, Math.floor((W - L - R) / 95));
+  for (let i = 0; i <= nx; i++) {
+    const t = x0 + (x1 - x0) * i / nx;
+    s += `<text x="${X(t)}" y="${H - 5}" text-anchor="${i == 0 ? "start" : i == nx ? "end" : "middle"}">${fmtTime(t, spanH)}</text>`;
+  }
+  for (const n of names) {
+    // split into segments at gaps; a segment of one point gets a dot (a path needs two points);
+    // with dots set, every point is its own segment
+    const pts = bySensor[n], segs = [];
+    pts.forEach(([t], i) => { if (dots || i == 0 || t - pts[i - 1][0] > gapS) segs.push([]); segs[segs.length - 1].push(pts[i]); });
+    let d = "";
+    for (const seg of segs) {
+      if (seg.length == 1) {
+        s += `<circle cx="${X(seg[0][0]).toFixed(1)}" cy="${Y(seg[0][1]).toFixed(1)}" r="3" fill="${color(n)}"/>`;
+      } else {
+        d += seg.map(([t, v], i) => (i ? "L" : "M") + X(t).toFixed(1) + "," + Y(v).toFixed(1)).join("");
+        if (marks) for (const [t, v] of seg) s += `<circle cx="${X(t).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="2.2" fill="${color(n)}"/>`;
+      }
+    }
+    if (d) s += `<path class="line" stroke="${color(n)}" d="${d}"/>`;
+  }
+  svg.innerHTML = s + `<g id="${id}-cur"></g>`;
+  geo[id] = {W, H, L, R, T, B, x0, x1, X, Y, names, bySensor, gapS};
+}
+// Tap / hover read-out: values of every sensor nearest to the touched time.
+function showAt(id, clientX) {
+  const g = geo[id], svg = document.getElementById(id);
+  if (!g) return;
+  const r = svg.getBoundingClientRect();
+  const px = Math.min(Math.max(clientX - r.left, g.L), g.W - g.R);
+  const t = g.x0 + (px - g.L) / (g.W - g.L - g.R) * (g.x1 - g.x0);
+  const [, , dec, unit] = CHARTS.find(c => c[0] == id);
+  let parts = [], marks = "";
+  for (const n of g.names) {
+    const pts = g.bySensor[n];
+    let lo = 0, hi = pts.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][0] < t) lo = m; else hi = m; }
+    const p = Math.abs(pts[lo][0] - t) <= Math.abs(pts[hi][0] - t) ? pts[lo] : pts[hi];
+    if (Math.abs(p[0] - t) > g.gapS) continue;
+    parts.push(`<span style="color:${color(n)}">●</span> ${n} <b>${p[1].toFixed(dec)}${unit}</b>`);
+    marks += `<circle cx="${g.X(p[0])}" cy="${g.Y(p[1])}" r="4" fill="${color(n)}"/>`;
+  }
+  document.getElementById(id + "-cur").innerHTML =
+    `<line class="cursor" x1="${px}" x2="${px}" y1="${g.T}" y2="${g.H - g.B}"/>` + marks;
+  document.getElementById(id + "-val").innerHTML = parts.length ? fmtFull(t) + ": " + parts.join(" · ") : fmtFull(t) + ": keine Daten";
+}
+function clearAt(id) {
+  const c = document.getElementById(id + "-cur");
+  if (c) c.innerHTML = "";
+  document.getElementById(id + "-val").innerHTML = "";
+}
+for (const [id] of CHARTS) {
+  const svg = document.getElementById(id);
+  svg.addEventListener("pointerdown", e => showAt(id, e.clientX));
+  svg.addEventListener("pointermove", e => { if (e.pointerType == "mouse" || e.buttons) showAt(id, e.clientX); });
+  svg.addEventListener("pointerleave", e => { if (e.pointerType == "mouse") clearAt(id); });
+}
+document.addEventListener("pointerdown", e => {
+  if (!e.target.closest("svg")) for (const [id] of CHARTS) clearAt(id);
+});
+function tiles(latest, now) {
+  const el = document.getElementById("tiles");
+  const names = Object.keys(latest).sort();
+  if (!names.length) { el.innerHTML = '<div class="empty">Noch keine Messwerte empfangen.</div>'; return; }
+  el.innerHTML = names.map(n => {
+    const m = latest[n], t = m.Temperature, h = m.Humidity, b = m.BatteryPercentage, q = m.LinkQuality,
+          p = m.Pressure, v = m.Voltage;
+    const last = Math.max(...Object.values(m).map(x => x.ts));
+    // red when a sensor is silent too long; the web copy is only re-sent on changes (at least every 6 h)
+    const old = now - last > (DATA_URL(1).startsWith("/api") ? 3 : 7) * 3600 ? ' class="old"' : "";
+    return `<div class="tile"><div class="name"><span class="dot" style="background:${color(n)}"></span>${n}</div>
+      <div class="big">${t ? t.value.toFixed(1) + " °C" : "–"}</div>
+      <div>${[h ? h.value.toFixed(0) + " % Feuchte" : "", p ? p.value.toFixed(0) + " hPa" : ""].filter(Boolean).join(" · ")}</div>
+      <div class="small"><span${old}>${ago(last, now)}</span>${b ? " · 🔋 " + b.value + " %" : ""}${v ? " · 🔋 " + v.value.toFixed(2) + " V" : ""}${q ? " · 📶 " + q.value : ""}</div></div>`;
+  }).join("");
+}
+function render() {
+  if (!data) return;
+  Object.keys(data.latest).sort().forEach(color);
+  const now = Math.max(data.now, Date.now() / 1000);  // the web copy may be hours old: axis ends now
+  tiles(data.latest, now);
+  document.getElementById("stamp").textContent = "Stand " + new Date(data.now * 1000).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+  // break lines at gaps > 2 h. The battery reports only every 6 h and both sensors show the same
+  // value, so a line would hide one sensor: battery is drawn as dots only (tap read-out within 7 h)
+  const bat = m => m == "BatteryPercentage";
+  const gap = m => Math.max((bat(m) ? 7 : 2) * 3600, 3 * data.bucket);
+  // temperature and humidity: a dot on the line for each reading, up to 7 days (beyond that the
+  // points are hourly or longer averages and the dots would merge into a band)
+  const marks = m => (m == "Temperature" || m == "Humidity") && hours <= 168;
+  for (const [id, metric, , , fixed] of CHARTS) { draw(id, data.series[metric], now, hours, gap(metric), fixed, bat(metric), marks(metric)); clearAt(id); }
+}
+function ranges() {
+  document.getElementById("ranges").innerHTML = RANGES.map(([l, h]) =>
+    `<button class="${h == hours ? "on" : ""}" onclick="setRange(${h})">${l}</button>`).join("");
+}
+function setRange(h) { hours = h; localStorage.setItem("hours", h); ranges(); load(); }
+let busy = false;
+async function load() {
+  if (busy) return;  // the Pi is slow: do not stack requests
+  busy = true;
+  const note = document.getElementById("note");
+  note.textContent = hours == 8760 && DATA_URL(1).startsWith("/api")
+    ? "Die Jahresansicht braucht auf dem Raspberry Pi bis zu 2 Minuten, bitte warten …" : "";
+  const want = hours;
+  try {
+    const d = await (await fetch(DATA_URL(hours))).json();
+    note.textContent = "";
+    if (want == hours) { data = d; render(); }
+  } catch (e) {
+    document.getElementById("tiles").innerHTML = '<div class="empty">Server nicht erreichbar.</div>';
+  }
+  busy = false;
+  if (want != hours) load();  // range changed while a slow request was running
+}
+ranges(); load();
+setInterval(() => { if (!document.hidden) load(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+let rt;
+addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 150); });
+</script>
+</body>
+</html>

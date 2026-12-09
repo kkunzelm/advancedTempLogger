@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=tempview export: write JSON + page and upload them by SFTP
+After=network-online.target
+
+[Service]
+Type=oneshot
+# @HERE@ is replaced by the folder of this file when install-export.sh installs the unit.
+ExecStart=/usr/bin/python3 -I "@HERE@/export.py"
+TimeoutStartSec=600

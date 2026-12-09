@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=Experiment: answer the DST attributes of the sensors' Zigbee time requests
+After=network-online.target
+
+[Service]
+# Adjust the path to where this repository lies (%h = home folder).
+ExecStart=/usr/bin/python3 -I %h/advancedTempLogger/scripts/zbtime.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

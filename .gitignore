@@ -1,0 +1,74 @@
+# Everything personal or local stays out of git.
+
+# --- firmware and backups ---
+# Downloaded firmware (get it again with scripts/download.sh)
+firmware/*
+!firmware/.gitkeep
+# Your own backup of the bridge's original firmware and flash logs.
+# The backup can contain device keys; logs contain Wi-Fi name, addresses and host names.
+backup/*
+!backup/.gitkeep
+*.bin
+*.hex
+# Tasmota settings backups (contain the Wi-Fi and MQTT passwords)
+*.dmp
+
+# --- measured data and logs ---
+*.csv
+*.csv.bak*
+events-*.log
+zbtime.log
+*.log
+# files made by the export (JSON data, page, cache, state)
+tempview-export/
+data-*.json
+state.json
+
+# --- logins, keys, local settings ---
+# MQTT login files
+mosquitto_sub
+mosquitto_pub
+# upload destination (user@host) and place name
+upload-dest
+location
+# SSH keys and host lists
+*_ed25519
+*_ed25519.pub
+*_rsa
+*_rsa.pub
+id_*
+*.pem
+*.key
+known_hosts
+authorized_keys
+.ssh/
+# anything with passwords or private notes
+.env
+*.secret
+secrets*
+passwords*
+private/
+notes-private*
+
+# --- tools and editors ---
+# AI assistant: local settings (CLAUDE.md itself is part of the project)
+.claude/
+CLAUDE.local.md
+# Python
+__pycache__/
+*.pyc
+# ESP8266 build tools and results
+esp8266/build-env/
+esp8266/out/
+# FreeCAD backups and third-party board model (not ours to publish)
+*.FCBak
+*.FCStd1
+case/*.step
+case/*.stp
+# editors, desktop
+*~
+*.swp
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,49 +1,105 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- ========================================================================================== -->
+<!-- tempview: the one and only page of the room-climate station. -->
+
+<!-- What it is: a single file with layout (HTML), looks (CSS) and a small program (JavaScript). -->
+<!-- There is no library and nothing is loaded from other servers. The JavaScript runs in the -->
+<!-- browser of the visitor: it fetches one JSON file with the readings and draws the tiles and -->
+<!-- the graphs itself, as SVG (drawings made of lines, circles and text). -->
+
+<!-- The same file is used in two places: -->
+<!--   1. At home, served by tempview.py. The data then comes from  /api/data?hours=N . -->
+<!--   2. On a web space, as a static copy made by export.py. export.py swaps the line that -->
+<!--      defines the data address, so that the page reads the prepared files -->
+<!--      data-<hours>.json  that lie next to it, and makes a few small changes to texts. -->
+<!-- export.py finds that line, the title, the headline and a few other pieces by their exact -->
+<!-- text. So do not reword those lines without changing export.py as well. -->
+
+<!-- The JSON the page expects (all times in seconds since 1970, UTC): -->
+<!--   now     when the data was put together -->
+<!--   hours   the time range it covers -->
+<!--   bucket  the averaging step in seconds (used to decide where a line has a gap) -->
+<!--   latest  per sensor, per value: the newest reading and its time, -->
+<!--           e.g. {"Livingroom": {"Temperature": {"value": 21.4, "ts": 1796299900}}} -->
+<!--   series  per value, per sensor: a list of points [time, value], oldest first, -->
+<!--           e.g. {"Temperature": {"Livingroom": [[1796213654, 21.1], [1796213762, 21.2]]}} -->
+
+<!-- The texts shown on the page are German. lang tells the browser so. -->
+<!-- ========================================================================================== -->
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<!-- Phones: use the real width of the screen, no zoomed-out desktop view. viewport-fit=cover -->
+<!-- lets the page use the whole screen of phones with rounded corners or a notch. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Colour of the browser's own bars, one for the light and one for the dark look; -->
+<!-- the same two colours as the page background below. -->
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#161a1f" media="(prefers-color-scheme: dark)">
 <title>Raumklima</title>
 <style>
+  /* Colours as variables, so that the dark look only has to change these five: */
+  /* bg = page background, fg = text, muted = grey text, grid = thin lines, card = tiles and buttons. */
   :root { --bg:#fff; --fg:#1f2328; --muted:#6e7781; --grid:#e6e8eb; --card:#f6f8fa; }
+  /* The same five variables when the device is set to dark mode. Nothing else changes. */
   @media (prefers-color-scheme: dark) {
     :root { --bg:#161a1f; --fg:#e6e8eb; --muted:#8c959f; --grid:#2b3139; --card:#1f252c; }
   }
+  /* Widths include padding and border. Makes the grid sizes below easy to reason about. */
   * { box-sizing:border-box; }
+  /* Keeps phone browsers from enlarging the text by themselves. */
   html { -webkit-text-size-adjust:100%; }
+  /* The page: centred, at most 1100px wide. The bottom padding grows by the safe area of */
+  /* phones with a home bar, so nothing hides behind it. */
   body { margin:0 auto; max-width:1100px; padding:16px; padding-bottom:calc(16px + env(safe-area-inset-bottom));
          font:15px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  /* Headline: title on the left, the small time stamp of the data on the right. */
   h1 { font-size:20px; margin:0 0 12px; display:flex; justify-content:space-between; align-items:baseline; }
   h1 small { font-size:12px; font-weight:400; color:var(--muted); }
+  /* The tiles (one per sensor): as many per row as fit, each at least 170px wide. */
   .tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px; margin-bottom:14px; }
   .tile { background:var(--card); border-radius:10px; padding:10px 12px; }
+  /* Inside a tile: name with a coloured dot (the sensor's colour in the graphs), */
+  /* the big temperature, and small grey lines. .old = red, for a sensor that has been silent too long. */
   .tile .name { font-weight:600; display:flex; align-items:center; gap:6px; }
   .tile .dot { width:10px; height:10px; border-radius:50%; display:inline-block; flex:none; }
   .tile .big { font-size:28px; font-weight:600; line-height:1.2; }
   .tile .small { color:var(--muted); font-size:13px; }
   .tile .old { color:#c23b5a; }
+  /* The buttons for the time range. min-height 40px = easy to hit with a finger. */
+  /* touch-action:manipulation switches off the double-tap zoom delay. .on = the chosen range. */
   .ranges { display:flex; flex-wrap:wrap; gap:6px; }
   .ranges button { font:inherit; min-height:40px; padding:6px 12px; border:1px solid var(--grid);
                    background:var(--card); color:var(--fg); border-radius:8px; cursor:pointer;
                    touch-action:manipulation; }
   .ranges button.on { border-color:var(--fg); font-weight:600; }
+  /* A line for notices (the 'please wait' of the year view). min-height keeps the */
+  /* page from jumping when the text comes and goes. */
   #note { color:var(--muted); font-size:13px; margin-top:6px; min-height:1em; }
+  /* One block per graph: heading, a line for the read-out of the touched point, the drawing. */
+  /* The read-out line has a fixed minimum height for the same reason as the note. */
   .chart { margin-top:12px; }
   .chart h2 { font-size:15px; margin:0 0 2px; font-weight:600; }
   .chart .val { font-size:13px; color:var(--muted); min-height:1.4em; }
   .chart .val b { font-weight:600; }
+  /* The drawings. Fixed height (240px, the three small ones 140px), full width. */
+  /* touch-action:pan-y = a finger on a graph can still scroll the page up and down, while */
+  /* sideways movement is left to the script. user-select:none = no text selection while dragging. */
   svg { width:100%; height:240px; display:block; touch-action:pan-y; -webkit-user-select:none; user-select:none; }
   svg.low { height:140px; }
+  /* Parts of the drawing: axis labels, grid lines, the curves (no fill, round corners), */
+  /* and the dashed vertical line at the touched time. */
   svg text { fill:var(--muted); font-size:11px; }
   svg .grid { stroke:var(--grid); stroke-width:1; }
   svg .line { fill:none; stroke-width:2; stroke-linejoin:round; }
   svg .cursor { stroke:var(--muted); stroke-width:1; stroke-dasharray:3 3; }
+  /* Grey texts: 'no data yet' and the hint at the bottom. */
   .empty { color:var(--muted); padding:20px 0; }
   .hint { color:var(--muted); font-size:12px; margin-top:14px; }
   /* phones */
+  /* Narrower than 600px: less padding, two tiles per row, three range buttons per row, */
+  /* lower graphs, and room for two lines of read-out (several sensors do not fit in one). */
   @media (max-width: 600px) {
     body { padding:10px; padding-bottom:calc(10px + env(safe-area-inset-bottom)); }
     h1 { font-size:18px; margin-bottom:8px; }
@@ -60,10 +116,15 @@
 </style>
 </head>
 <body>
+<!-- The frame of the page. All of these start empty and are filled by the script below: -->
+<!-- stamp = time of the data, tiles = one box per sensor, ranges = the buttons, note = notices. -->
 <h1>Raumklima <small id="stamp"></small></h1>
 <div class="tiles" id="tiles"></div>
 <div class="ranges" id="ranges"></div>
 <div id="note"></div>
+<!-- Six graphs. Each has an empty drawing (svg) with a short id and a read-out line with the -->
+<!-- id plus -val. The ids t, h, p, q, b, v are the first entries in CHARTS in the script. -->
+<!-- A graph without data only shows a short text. -->
 <div class="chart"><h2>Temperatur (°C)</h2><div class="val" id="t-val"></div><svg id="t"></svg></div>
 <div class="chart"><h2>Luftfeuchte (%)</h2><div class="val" id="h-val"></div><svg id="h"></svg></div>
 <div class="chart"><h2>Luftdruck (hPa)</h2><div class="val" id="p-val"></div><svg id="p"></svg></div>
@@ -72,8 +133,15 @@
 <div class="chart"><h2>Versorgungsspannung ESP8266 (V)</h2><div class="val" id="v-val"></div><svg id="v" class="low"></svg></div>
 <div class="hint">Auf eine Grafik tippen (oder mit der Maus darüberfahren) zeigt die Werte zu diesem Zeitpunkt.</div>
 <script>
+// ---------------------------------------------------------------- settings
+// Colours for the sensors. Sensors get them in alphabetical order of their names;
+// a sixth sensor starts again with the first colour.
 const COLORS = ["#2f6fdf", "#d9622b", "#2c9a5a", "#9b4fd1", "#c23b5a"];
+// The range buttons: label on the button, hours. The hour values must be the same as
+// RANGES in export.py, because that script writes one data file per value.
 const RANGES = [["6 h", 6], ["24 h", 24], ["3 Tage", 72], ["7 Tage", 168], ["30 Tage", 720], ["1 Jahr", 8760]];
+// The graphs, in the order they appear on the page.
+// metric is the name of the value in the JSON; decimals and unit are for the read-out.
 // id, metric, decimals, unit, fixed y range (or null = fit to the data)
 const CHARTS = [["t", "Temperature", 1, " °C", null], ["h", "Humidity", 0, " %", null],
                 ["p", "Pressure", 1, " hPa", null],
@@ -81,30 +149,43 @@ const CHARTS = [["t", "Temperature", 1, " °C", null], ["h", "Humidity", 0, " %"
                 ["v", "Voltage", 2, " V", null]];
 // Data source; export.py swaps this line for the static JSON files on the web server.
 const DATA_URL = h => "/api/data?hours=" + h;
+// The chosen range in hours. The browser remembers the last choice (localStorage),
+// 24 hours the first time.
 let hours = Number(localStorage.getItem("hours") || 24);
 let data = null;            // last loaded JSON
 const geo = {};             // per chart: scales and lines, for the tap read-out
+// Which colour each sensor has. Filled on first use by color() below, so a sensor
+// keeps its colour in tiles, curves and read-out.
 const colorOf = {};
 function color(name) {
   if (!(name in colorOf)) colorOf[name] = COLORS[Object.keys(colorOf).length % COLORS.length];
   return colorOf[name];
 }
+// ---------------------------------------------------------------- small helpers
+// A 'round' distance between grid lines: 1, 2, 2.5, 5 or 10 times a power of ten,
+// the smallest of these that gives at most about n steps over the span.
+// Example: span 7, n 5 gives 2 (lines at 0, 2, 4, 6, 8).
 function niceStep(span, n) {
   const raw = span / n, p = Math.pow(10, Math.floor(Math.log10(raw)));
   for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= raw) return m * p;
   return 10 * p;
 }
+// Time label under a graph (t in seconds). Up to 24 h: only the clock time;
+// up to 7 days: date and time; longer: only the date. German number format.
 function fmtTime(t, spanH) {
   const d = new Date(t * 1000);
   const hm = d.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
   const dm = d.toLocaleDateString("de-DE", {day: "2-digit", month: "2-digit"});
   return spanH <= 24 ? hm : spanH <= 168 ? dm + " " + hm : dm;
 }
+// Full time for the read-out: weekday, date, clock time.
 function fmtFull(t) {
   const d = new Date(t * 1000);
   return d.toLocaleDateString("de-DE", {weekday: "short", day: "2-digit", month: "2-digit"}) + " " +
          d.toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
 }
+// Age of a reading in words (German): under 90 s 'just now', under 90 min in minutes,
+// under 2 days in hours, otherwise in days.
 function ago(ts, now) {
   const s = now - ts;
   if (s < 90) return "gerade eben";
@@ -112,18 +193,39 @@ function ago(ts, now) {
   if (s < 172800) return "vor " + Math.round(s / 3600) + " h";
   return "vor " + Math.round(s / 86400) + " Tagen";
 }
+// ---------------------------------------------------------------- one graph
+// Draws one graph into the svg with this id.
+//   bySensor  {sensor name: [[time, value], ...]}
+//   now       right end of the time axis (seconds)
+//   spanH     width of the time axis in hours
+//   gapS      two points further apart than this (seconds) are not joined by a line
+//   fixed     [lowest, highest] for a fixed value axis, or null = fit to the data
+//   dots      true = draw every point as a single dot, no lines at all
+//   marks     true = draw the line and a small dot on every point of it
 function draw(id, bySensor, now, spanH, gapS, fixed, dots, marks) {
   const svg = document.getElementById(id);
+  // Size of the drawing in pixels (800 x 240 if the browser does not know it yet) and the
+  // margins: L = left, room for the value labels; R = right; T = top; B = bottom, room for
+  // the time labels. The viewBox is set to the pixel size, so one unit is one pixel.
   const W = svg.clientWidth || 800, H = svg.clientHeight || 240, L = 34, R = 6, T = 8, B = 20;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  // Sensors in alphabetical order, and the lowest and highest value over all of them.
   const names = Object.keys(bySensor || {}).sort();
   let lo = Infinity, hi = -Infinity;
   for (const n of names) for (const [, v] of bySensor[n]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  // Forget the old geometry first: if nothing is drawn, a tap must find nothing.
   geo[id] = null;
+  // No sensor or no number at all: show a short text instead of an empty frame.
   if (!names.length || !isFinite(lo)) {
     svg.innerHTML = `<text x="${L}" y="${H / 2}">Noch keine Daten in diesem Zeitraum</text>`;
     return;
   }
+  // The value axis. ys = distance between grid lines; about 3 lines for the low graphs
+  // (lower than 160 px), about 5 for the others.
+  // fixed: take the given range as it is (signal 0-255, battery 0-100).
+  // else : fit to the data. A span under 1 is widened to 1 around the middle (otherwise a
+  //        nearly constant value would fill the graph with noise), then both ends are
+  //        rounded outwards to grid lines.
   let ys;
   if (fixed) {
     [lo, hi] = fixed;
@@ -133,14 +235,22 @@ function draw(id, bySensor, now, spanH, gapS, fixed, dots, marks) {
     ys = niceStep(hi - lo, H < 160 ? 3 : 5);
     lo = Math.floor(lo / ys) * ys; hi = Math.ceil(hi / ys) * ys;
   }
+  // The time axis runs from now minus the range (x0) to now (x1).
+  // X() turns a time into a pixel position, Y() a value; Y grows downwards on screen,
+  // so the highest value sits at the top margin.
   const x0 = now - spanH * 3600, x1 = now;
   const X = t => L + (t - x0) / (x1 - x0) * (W - L - R);
   const Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  // The drawing is put together as one long text of SVG elements and set at the end.
   let s = "";
+  // Horizontal grid lines with their value on the left. The small 1e-9 makes up for
+  // rounding errors, so the top line is not lost. +v.toFixed(2) drops needless zeros.
   for (let v = Math.ceil(lo / ys) * ys; v <= hi + 1e-9; v += ys) {
     s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/>`;
     s += `<text x="${L - 5}" y="${Y(v) + 4}" text-anchor="end">${+v.toFixed(2)}</text>`;
   }
+  // Time labels: one about every 95 px, at least three. The first is aligned to the
+  // left and the last to the right, so that they do not stick out of the drawing.
   const nx = Math.max(2, Math.floor((W - L - R) / 95));
   for (let i = 0; i <= nx; i++) {
     const t = x0 + (x1 - x0) * i / nx;
@@ -151,8 +261,11 @@ function draw(id, bySensor, now, spanH, gapS, fixed, dots, marks) {
     // with dots set, every point is its own segment
     const pts = bySensor[n], segs = [];
     pts.forEach(([t], i) => { if (dots || i == 0 || t - pts[i - 1][0] > gapS) segs.push([]); segs[segs.length - 1].push(pts[i]); });
+    // d collects the path of all line pieces of this sensor (M = move to, L = line to).
     let d = "";
     for (const seg of segs) {
+      // A lonely point: a dot of radius 3. A longer piece: add it to the path, and with
+      // marks set put a small dot (radius 2.2) on each of its points.
       if (seg.length == 1) {
         s += `<circle cx="${X(seg[0][0]).toFixed(1)}" cy="${Y(seg[0][1]).toFixed(1)}" r="3" fill="${color(n)}"/>`;
       } else {
@@ -162,89 +275,140 @@ function draw(id, bySensor, now, spanH, gapS, fixed, dots, marks) {
     }
     if (d) s += `<path class="line" stroke="${color(n)}" d="${d}"/>`;
   }
+  // Put the drawing on the page. The empty group at the end is the place where showAt()
+  // later draws the cursor line; being last, it lies on top of the curves.
   svg.innerHTML = s + `<g id="${id}-cur"></g>`;
+  // Keep sizes, scales and data of this graph for the tap / hover read-out.
   geo[id] = {W, H, L, R, T, B, x0, x1, X, Y, names, bySensor, gapS};
 }
+// ---------------------------------------------------------------- read-out
+// clientX is the horizontal position of the finger or mouse in the browser window.
 // Tap / hover read-out: values of every sensor nearest to the touched time.
 function showAt(id, clientX) {
   const g = geo[id], svg = document.getElementById(id);
   if (!g) return;
+  // Position inside the drawing, held within the plot area (between the margins),
+  // and the time that belongs to it (the reverse of X() in draw).
   const r = svg.getBoundingClientRect();
   const px = Math.min(Math.max(clientX - r.left, g.L), g.W - g.R);
   const t = g.x0 + (px - g.L) / (g.W - g.L - g.R) * (g.x1 - g.x0);
   const [, , dec, unit] = CHARTS.find(c => c[0] == id);
   let parts = [], marks = "";
+  // For every sensor: find the point nearest to that time. The points are sorted by
+  // time, so a search by halving is enough: lo and hi close in on the two neighbours,
+  // then the nearer of the two is taken. A point further away than the gap limit
+  // does not count; that sensor is left out of the read-out.
   for (const n of g.names) {
     const pts = g.bySensor[n];
     let lo = 0, hi = pts.length - 1;
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][0] < t) lo = m; else hi = m; }
     const p = Math.abs(pts[lo][0] - t) <= Math.abs(pts[hi][0] - t) ? pts[lo] : pts[hi];
     if (Math.abs(p[0] - t) > g.gapS) continue;
+    // Text for the read-out line (coloured dot, name, value) and a bigger dot (radius 4)
+    // on the curve at that point.
     parts.push(`<span style="color:${color(n)}">●</span> ${n} <b>${p[1].toFixed(dec)}${unit}</b>`);
     marks += `<circle cx="${g.X(p[0])}" cy="${g.Y(p[1])}" r="4" fill="${color(n)}"/>`;
   }
+  // Draw the dashed vertical line and the dots, and write the read-out line: the time,
+  // then the sensors, or 'no data' (in German) if no sensor has a point near enough.
   document.getElementById(id + "-cur").innerHTML =
     `<line class="cursor" x1="${px}" x2="${px}" y1="${g.T}" y2="${g.H - g.B}"/>` + marks;
   document.getElementById(id + "-val").innerHTML = parts.length ? fmtFull(t) + ": " + parts.join(" · ") : fmtFull(t) + ": keine Daten";
 }
+// Remove the cursor and the read-out of one graph.
 function clearAt(id) {
   const c = document.getElementById(id + "-cur");
   if (c) c.innerHTML = "";
   document.getElementById(id + "-val").innerHTML = "";
 }
+// Wire up every graph, for mouse and for touch (pointer events cover both):
+//   pointerdown   a tap or click shows the read-out
+//   pointermove   follows the mouse always, a finger or pen only while it is pressed
+//   pointerleave  the read-out disappears when the mouse leaves; after a tap it stays
 for (const [id] of CHARTS) {
   const svg = document.getElementById(id);
   svg.addEventListener("pointerdown", e => showAt(id, e.clientX));
   svg.addEventListener("pointermove", e => { if (e.pointerType == "mouse" || e.buttons) showAt(id, e.clientX); });
   svg.addEventListener("pointerleave", e => { if (e.pointerType == "mouse") clearAt(id); });
 }
+// A tap or click anywhere outside the graphs clears all read-outs.
 document.addEventListener("pointerdown", e => {
   if (!e.target.closest("svg")) for (const [id] of CHARTS) clearAt(id);
 });
+// ---------------------------------------------------------------- tiles
+// The boxes at the top: one per sensor, with the newest values.
+// latest = the part of the JSON with that name, now = current time in seconds.
 function tiles(latest, now) {
   const el = document.getElementById("tiles");
   const names = Object.keys(latest).sort();
   if (!names.length) { el.innerHTML = '<div class="empty">Noch keine Messwerte empfangen.</div>'; return; }
   el.innerHTML = names.map(n => {
+    // The newest reading of each kind; a sensor has only some of them
+    // (t temperature, h humidity, b battery in percent, q signal, p pressure, v supply voltage).
     const m = latest[n], t = m.Temperature, h = m.Humidity, b = m.BatteryPercentage, q = m.LinkQuality,
           p = m.Pressure, v = m.Voltage;
+    // Time of the newest reading of any kind: when the sensor was last heard.
     const last = Math.max(...Object.values(m).map(x => x.ts));
     // red when a sensor is silent too long; the web copy is only re-sent on changes (at least every 6 h)
+    // Limit: 3 hours on the local page, 7 hours on the web copy. The page tells the two
+    // apart by the data address: only the local one starts with /api.
     const old = now - last > (DATA_URL(1).startsWith("/api") ? 3 : 7) * 3600 ? ' class="old"' : "";
+    // One tile: name with colour dot, temperature (a dash if there is none), humidity and
+    // pressure if present, and a small line with age, battery, voltage and signal.
     return `<div class="tile"><div class="name"><span class="dot" style="background:${color(n)}"></span>${n}</div>
       <div class="big">${t ? t.value.toFixed(1) + " °C" : "–"}</div>
       <div>${[h ? h.value.toFixed(0) + " % Feuchte" : "", p ? p.value.toFixed(0) + " hPa" : ""].filter(Boolean).join(" · ")}</div>
       <div class="small"><span${old}>${ago(last, now)}</span>${b ? " · 🔋 " + b.value + " %" : ""}${v ? " · 🔋 " + v.value.toFixed(2) + " V" : ""}${q ? " · 📶 " + q.value : ""}</div></div>`;
   }).join("");
 }
+// ---------------------------------------------------------------- everything
+// Draws tiles and all graphs from the JSON loaded last. Called after each load and
+// after the window changed size.
 function render() {
   if (!data) return;
+  // Hand out the colours in alphabetical order before anything is drawn. Otherwise the
+  // order would depend on which graph happens to mention a sensor first.
   Object.keys(data.latest).sort().forEach(color);
   const now = Math.max(data.now, Date.now() / 1000);  // the web copy may be hours old: axis ends now
   tiles(data.latest, now);
+  // 'Stand' in the headline is German for 'as of'.
   document.getElementById("stamp").textContent = "Stand " + new Date(data.now * 1000).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
   // break lines at gaps > 2 h. The battery reports only every 6 h and both sensors show the same
   // value, so a line would hide one sensor: battery is drawn as dots only (tap read-out within 7 h)
+  // gap(): the gap limit in seconds for a value: 2 hours (battery 7 hours), but never
+  // less than three averaging steps, so that long ranges with wide steps keep their lines.
   const bat = m => m == "BatteryPercentage";
   const gap = m => Math.max((bat(m) ? 7 : 2) * 3600, 3 * data.bucket);
   // temperature and humidity: a dot on the line for each reading, up to 7 days (beyond that the
   // points are hourly or longer averages and the dots would merge into a band)
   const marks = m => (m == "Temperature" || m == "Humidity") && hours <= 168;
+  // Draw each graph and remove a read-out left over from the old drawing.
   for (const [id, metric, , , fixed] of CHARTS) { draw(id, data.series[metric], now, hours, gap(metric), fixed, bat(metric), marks(metric)); clearAt(id); }
 }
+// ---------------------------------------------------------------- range buttons
+// (Re)build the buttons; the one for the current range gets the class 'on'.
 function ranges() {
   document.getElementById("ranges").innerHTML = RANGES.map(([l, h]) =>
     `<button class="${h == hours ? "on" : ""}" onclick="setRange(${h})">${l}</button>`).join("");
 }
+// A button was pressed: remember the range (also for the next visit), mark the button, load.
 function setRange(h) { hours = h; localStorage.setItem("hours", h); ranges(); load(); }
+// ---------------------------------------------------------------- loading
 let busy = false;
+// Fetch the JSON for the current range and draw it.
 async function load() {
   if (busy) return;  // the Pi is slow: do not stack requests
   busy = true;
+  // On the local page the year view takes long: tell the user to wait.
+  // (Not on the web copy, where the files are prepared in advance.)
   const note = document.getElementById("note");
   note.textContent = hours == 8760 && DATA_URL(1).startsWith("/api")
     ? "Die Jahresansicht braucht auf dem Raspberry Pi bis zu 2 Minuten, bitte warten …" : "";
+  // Remember which range this request is for; the user may press another button meanwhile.
   const want = hours;
+  // Fetch and decode. The result is only used if the range is still the wanted one.
+  // If the fetch or the decoding fails, a short German message replaces the tiles;
+  // the graphs keep what they showed.
   try {
     const d = await (await fetch(DATA_URL(hours))).json();
     note.textContent = "";
@@ -255,9 +419,15 @@ async function load() {
   busy = false;
   if (want != hours) load();  // range changed while a slow request was running
 }
+// ---------------------------------------------------------------- start
 ranges(); load();
+// Load again every 60 seconds (60000 ms), but only while the page is visible:
+// a tab in the background or a phone with the screen off causes no traffic.
 setInterval(() => { if (!document.hidden) load(); }, 60000);
+// When the page becomes visible again, load at once instead of waiting for the next minute.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+// Window size changed (or phone turned): draw again for the new width, but only
+// 150 ms after the last change, not for every pixel while dragging.
 let rt;
 addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 150); });
 </script>

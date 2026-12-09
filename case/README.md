@@ -10,10 +10,6 @@ A two-part case, made of plastic so that the Wi-Fi is not shielded. Two variants
 ![slim variant, assembled](renders/9-slim-front-assembled.png)
 ![slim variant, exploded](renders/11-slim-front-exploded.png)
 
-State: the slim variant was printed once without problems; the check of its fit on the board
-was still open when this was written. Of the tall variant only an earlier, 1 mm shorter version
-was printed. So go through "To check on the first print" below.
-
 ## Files
 
 | File | What |
